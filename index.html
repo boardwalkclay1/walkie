@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Wi‑Fi Walkie‑Talkie</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      background: #020617;
+      color: #e5e7eb;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      margin: 0;
+    }
+    .card {
+      background: #0f172a;
+      padding: 24px;
+      border-radius: 16px;
+      max-width: 400px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 1.6rem;
+    }
+    button {
+      width: 100%;
+      padding: 16px;
+      border-radius: 999px;
+      border: none;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      background: linear-gradient(135deg, #22c55e, #16a34a);
+      color: white;
+    }
+    button.talking {
+      background: linear-gradient(135deg, #ef4444, #b91c1c);
+    }
+    p {
+      font-size: 0.9rem;
+      color: #9ca3af;
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Wi‑Fi Walkie‑Talkie</h1>
+    <p>Hold the button to talk. Release to listen.</p>
+    <button id="ptt">Hold to Talk</button>
+    <p id="status">Connecting…</p>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById("status");
+    const pttButton = document.getElementById("ptt");
+
+    let ws;
+    let mediaRecorder;
+    let audioContext;
+    let ready = false;
+
+    // Connect WebSocket
+    function connectSocket() {
+      // On your other devices, replace "localhost" with this machine's IP, e.g. 192.168.1.10
+      const wsUrl = `ws://${window.location.hostname}:3000`;
+      ws = new WebSocket(wsUrl.replace(/^http/, "ws"));
+
+      ws.binaryType = "arraybuffer";
+
+      ws.onopen = () => {
+        statusEl.textContent = "Connected. Ready to talk.";
+        ready = true;
+      };
+
+      ws.onclose = () => {
+        statusEl.textContent = "Disconnected. Reconnecting…";
+        ready = false;
+        setTimeout(connectSocket, 1000);
+      };
+
+      ws.onerror = (err) => {
+        console.error("WebSocket error:", err);
+      };
+
+      ws.onmessage = async (event) => {
+        const arrayBuffer = event.data;
+        playAudioChunk(arrayBuffer);
+      };
+    }
+
+    connectSocket();
+
+    async function setupMedia() {
+      if (mediaRecorder) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream, {
+          mimeType: "audio/webm;codecs=opus"
+        });
+
+        mediaRecorder.ondataavailable = (e) => {
+          if (e.data.size > 0 && ws && ws.readyState === WebSocket.OPEN) {
+            e.data.arrayBuffer().then((buffer) => ws.send(buffer));
+          }
+        };
+      } catch (err) {
+        console.error("Mic error:", err);
+        statusEl.textContent = "Mic access denied.";
+      }
+    }
+
+    async function playAudioChunk(arrayBuffer) {
+      try {
+        if (!audioContext) {
+          audioContext = new AudioContext();
+        }
+        const blob = new Blob([arrayBuffer], { type: "audio/webm;codecs=opus" });
+        const buf = await blob.arrayBuffer();
+        const audioBuffer = await audioContext.decodeAudioData(buf);
+        const source = audioContext.createBufferSource();
+        source.buffer = audioBuffer;
+        source.connect(audioContext.destination);
+        source.start(0);
+      } catch (err) {
+        console.error("Playback error:", err);
+      }
+    }
+
+    // Push‑to‑talk behavior
+    pttButton.addEventListener("mousedown", startTalking);
+    pttButton.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      startTalking();
+    });
+
+    pttButton.addEventListener("mouseup", stopTalking);
+    pttButton.addEventListener("mouseleave", stopTalking);
+    pttButton.addEventListener("touchend", (e) => {
+      e.preventDefault();
+      stopTalking();
+    });
+
+    async function startTalking() {
+      if (!ready) return;
+      await setupMedia();
+      if (mediaRecorder && mediaRecorder.state === "inactive") {
+        mediaRecorder.start(200); // send chunks every 200ms
+        pttButton.classList.add("talking");
+        statusEl.textContent = "Talking…";
+      }
+    }
+
+    function stopTalking() {
+      if (!mediaRecorder) return;
+      if (mediaRecorder.state === "recording") {
+        mediaRecorder.stop();
+        pttButton.classList.remove("talking");
+        statusEl.textContent = "Listening…";
+      }
+    }
+  </script>
+</body>
+</html>
